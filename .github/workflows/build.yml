@@ -1,0 +1,32 @@
+name: Build APK
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Unpack ZIP and Build APK
+        run: |
+          for f in *.zip; do unzip -o "$f"; done
+          PROJECT_DIR=$(dirname "$(find . -name "settings.gradle*" | head -n 1)")
+          cd "$PROJECT_DIR"
+          python3 -c 'import os,struct,zlib; mk=lambda p: (os.makedirs(os.path.dirname(p),exist_ok=True), open(p,"wb").write(b"\x89PNG\r\n\x1a\n"+(lambda t,d:struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff))(b"IHDR",struct.pack(">IIBBBBB",48,48,8,6,0,0,0))+(lambda t,d:struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff))(b"IDAT",zlib.compress(b"".join(b"\x00"+b"\x4c\xaf\x50\xff"*48 for _ in range(48))))+(lambda t,d:struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff))(b"IEND",b""))); [mk(p) for p in ("app/src/main/res/mipmap-hdpi/ic_launcher.png","app/src/main/res/mipmap-hdpi/ic_launcher_round.png") if not os.path.exists(p)]'
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug
+          else
+            gradle assembleDebug
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: "**/app/build/outputs/apk/debug/*.apk"
+          
