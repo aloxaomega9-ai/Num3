@@ -1,21 +1,35 @@
-name: Inspect Code
+name: Build APK
 on: [push, workflow_dispatch]
 
 jobs:
-  inspect:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Print Manifest and Services
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Unpack ZIP and Build APK
         run: |
           for f in *.zip; do unzip -o "$f"; done
-          cd "$(dirname "$(find . -name "settings.gradle*" | head -n 1)")"
-          echo "=== BUILD.GRADLE ==="
-          grep -E "Sdk|target|minSdk|compile" app/build.gradle.kts
-          echo "=== MANIFEST ==="
-          cat app/src/main/AndroidManifest.xml
-          echo "=== OVERLAY ==="
-          cat app/src/main/java/com/rok/gembot/service/OverlayService.kt
-          echo "=== SCREENCAP ==="
-          cat app/src/main/java/com/rok/gembot/vision/ScreenCaptureManager.kt
+          PROJECT_DIR=$(dirname "$(find . -name "settings.gradle*" | head -n 1)")
+          cd "$PROJECT_DIR"
+          python3 -c 'import os,struct,zlib; mk=lambda p: (os.makedirs(os.path.dirname(p),exist_ok=True), open(p,"wb").write(b"\x89PNG\r\n\x1a\n"+(lambda t,d:struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff))(b"IHDR",struct.pack(">IIBBBBB",48,48,8,6,0,0,0))+(lambda t,d:struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff))(b"IDAT",zlib.compress(b"".join(b"\x00"+b"\x4c\xaf\x50\xff"*48 for _ in range(48))))+(lambda t,d:struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff))(b"IEND",b""))); [mk(p) for p in ("app/src/main/res/mipmap-hdpi/ic_launcher.png","app/src/main/res/mipmap-hdpi/ic_launcher_round.png") if not os.path.exists(p)]'
+          python3 -c 'import os,re; p="app/src/main/java/com/rok/gembot/vision/VisionAnalyzer.kt"; lines=open(p).readlines() if os.path.exists(p) else []; open(p,"w").writelines([re.sub(r"(?<!\\)\\([dswDSW])",r"\\\\\1",l) if "\"\"\"" not in l else l for l in lines]) if lines else None'
+          python3 -c 'import os,re; p="app/src/main/java/com/rok/gembot/service/OverlayService.kt"; o=open(p).read() if os.path.exists(p) else ""; o=o.replace("import android.os.Build","import android.content.pm.ServiceInfo\nimport android.os.Build",1); o=re.sub(r"[ \t]*startForegroundNotification\(\)\n","",o,count=1); o=o.replace("captureManager.start(resultCode, data)","startForegroundNotification(); captureManager.start(resultCode, data)"); o=o.replace("startForeground(101, notification)","if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(101, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) else startForeground(101, notification)"); open(p,"w").write(o) if o else None'
+          python3 -c 'import os; p="app/src/main/java/com/rok/gembot/vision/ScreenCaptureManager.kt"; s=open(p).read() if os.path.exists(p) else ""; s=s.replace("mediaProjection = mgr.getMediaProjection(resultCode, data)","mediaProjection = mgr.getMediaProjection(resultCode, data); mediaProjection?.registerCallback(object : MediaProjection.Callback() {}, Handler(Looper.getMainLooper()))"); open(p,"w").write(s) if s else None'
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug
+          else
+            gradle assembleDebug
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: "**/app/build/outputs/apk/debug/*.apk"
           
